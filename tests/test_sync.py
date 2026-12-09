@@ -1,7 +1,67 @@
-from datetime import date
+from datetime import date, datetime
+
+import pytest
 
 from garmin_sync import sync as activity
 from jean_cours import db
+
+
+@pytest.fixture(autouse=True)
+def no_hrv(monkeypatch):
+    """Garmin is never called: HRV is faked as missing unless a test says otherwise."""
+    monkeypatch.setattr(activity, "fetch_hrv", lambda client, day: None)
+
+
+def whenUpdateFit_thenStoresHrvOfEachDayWithData(monkeypatch):
+    # Given
+    requested_days = []
+
+    def fake_fetch_hrv(client, day):
+        requested_days.append(day)
+        if day == date(2025, 3, 2):
+            return None
+        return {"date": datetime.combine(day, datetime.min.time()), "weeklyAvg": 50, "status": "BALANCED"}
+
+    monkeypatch.setattr(activity, "login", lambda interactive: "client")
+    monkeypatch.setattr(activity, "fetch_from_date", lambda client, start_date, until=None: [])
+    monkeypatch.setattr(activity, "fetch_hrv", fake_fetch_hrv)
+
+    # When
+    activity.update_fit(since=date(2025, 3, 1), until=date(2025, 3, 3))
+
+    # Then
+    assert requested_days == [date(2025, 3, 1), date(2025, 3, 2), date(2025, 3, 3)]
+    stored = [doc["date"] for doc in db.wellness_collection.find().sort("date")]
+    assert stored == [datetime(2025, 3, 1), datetime(2025, 3, 3)]
+
+
+def whenUpdateFit_thenUpsertsHrvOfADayAlreadyStored(monkeypatch):
+    # Given
+    db.wellness_collection.insert_one({"date": datetime(2025, 3, 1), "weeklyAvg": 40})
+    monkeypatch.setattr(activity, "login", lambda interactive: "client")
+    monkeypatch.setattr(activity, "fetch_from_date", lambda client, start_date, until=None: [])
+    monkeypatch.setattr(activity, "fetch_hrv",
+                        lambda client, day: {"date": datetime(2025, 3, 1), "weeklyAvg": 52})
+
+    # When
+    activity.update_fit(since=date(2025, 3, 1), until=date(2025, 3, 1))
+
+    # Then
+    assert list(db.wellness_collection.find({}, {"_id": 0})) == [{"date": datetime(2025, 3, 1), "weeklyAvg": 52}]
+
+
+def whenUpdateFit_thenWaitsBetweenHrvDaysButNotAfterTheLast(monkeypatch):
+    # Given
+    sleeps = []
+    monkeypatch.setattr(activity, "login", lambda interactive: "client")
+    monkeypatch.setattr(activity, "fetch_from_date", lambda client, start_date, until=None: [])
+    monkeypatch.setattr(activity.time, "sleep", sleeps.append)
+
+    # When
+    activity.update_fit(since=date(2025, 3, 1), until=date(2025, 3, 3), delay=2)
+
+    # Then
+    assert sleeps == [2, 2]
 
 
 def whenUpdateFit_thenStoresActivitiesWithFitDataAndMovesLastDateToToday(monkeypatch):
@@ -96,6 +156,9 @@ def whenUpdateFit_thenEnsuresUniqueIndexes(monkeypatch):
     unique_keys = {key for info in db.activities_collection.index_information().values()
                    if info.get("unique") for key, _ in info["key"]}
     assert unique_keys == {"activityId"}
+    wellness_keys = {key for info in db.wellness_collection.index_information().values()
+                     if info.get("unique") for key, _ in info["key"]}
+    assert wellness_keys == {"date"}
 
 
 def whenUpdateFit_thenLogsInOnceForAllActivities(monkeypatch):

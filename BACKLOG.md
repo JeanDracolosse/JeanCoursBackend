@@ -7,6 +7,10 @@ One topic at a time. Move an item to Done when it's committed.
 - [ ] Check the Garmin login on garminconnect 0.3: tokens are now in `ressources/token/garmin_tokens.json`. The old `oauth1_token.json` / `oauth2_token.json` can be deleted once a sync works.
 - [ ] **Security, API exposed on the web**: authentication, CORS limited to the frontend origin, rate limiting, a read-only Mongo user for the API
 
+- [ ] After the front's v2 PR: remove the old routes it no longer calls (`/index`, `/metricsSumByWeek`, `/trainingLoadByDay`, `/metricsByActivity`?)
+- [ ] Check the real `get_hrv_data` shape and the `workoutRpe` scale (× 10?) after a real sync
+- [ ] HRV backfill: one Garmin call per day; try `get_hrv_data_range` for long ranges
+
 ## Vercel
 
 - [ ] Keep non-web code out of the function bundle: exclude `garmin_sync/`, `scripts/`, `tests/`, `docs/` (`.vercelignore` or `excludeFiles` in `vercel.json`; check which applies to Git deployments)

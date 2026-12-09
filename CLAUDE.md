@@ -41,6 +41,9 @@ jean_cours/          web API package (deployed). Never imports Garmin code.
   stats/pipelines.py Mongo pipeline builders, ActivityFilter, field specs
   stats/weekly.py    stats queries (weekly arrays, per-activity, training load)
   stats/training_load.py  pure hrTSS / CTL / ATL / TSB math
+  stats/alerts.py    pure load alerts (formerly the front's alerts.ts, now deleted there; no shock weeks), thresholds from env
+  stats/formatting.py  every display string (fr-FR); the front has no formatter
+  stats/dashboard.py /dashboard/week and /dashboard/season: metrics, levels, lines, series
 garmin_sync/         Garmin client (client.py) and sync (sync.py). Local only.
 scripts/             CLI entry points, run with python -m scripts.<name>
 docs/                garmin-activity-fields.md: activity fields with units
@@ -89,4 +92,6 @@ Layering: `api/app.py` (routes) → `stats/weekly.py` (queries) → `stats/pipel
   - `stats/training_load.py` holds the pure math: `hr_tss` (Banister TRIMP from `duration` and `averageHR`, scaled so 1 h at LTHR = 100) and `daily_load` (CTL/ATL over 42/7 days; TSB = previous day's CTL − ATL).
   - Thresholds (`lthr`, `restingHr`, `maxHr`, `trimpA`, `trimpB`) are dated documents in `thresholds`, set by `scripts.set_thresholds` from `.env` (one dated entry per run; a new `THRESHOLD_DATE` adds one). Each run uses the latest one on or before its day. None stored → `weekly.NoThresholds` → 409.
   - CTL/ATL always start from the first matching run in all history (warm-up), then are sliced to the requested range. Weekly CTL/ATL/TSB are the week's last day's values, up to today.
+- **HRV (wellness):** the sync stores one `wellness` document per day (`date` datetime at midnight, `lastNightAvg`, `weeklyAvg`, `baselineLow`/`baselineHigh` = Garmin's balanced range, `lowUpper`, `status`) from `get_hrv_data`, for every day from `since`/last sync to `until`/today. Unique index `wellness.date`.
+- **Dashboard:** `/dashboard/week` and `/dashboard/season` return 17 metrics (`hours, dplus, long, streak, distance, tss, tsb, ramp, drop, vfc, light, mono, rest, zones, pace, hr, rpe`), each `{id, group, label, subtitle, value, display, level, thresholds, reference, series}`. The backend computes, judges and formats everything; the front only displays and calls no other route (the older routes have no front caller left and can be removed). `dashboard.load_history` reads all history up to the last requested week, so alerts don't depend on the range. Threshold and reference lines are in the series' unit. `level` only for the 10 alerts and `vfc`. Without a stored HR threshold, `tss, tsb, ramp, drop, mono` are null (no 409). Alert thresholds: 14 env variables listed in `README.md` (defaults in `alerts.Thresholds`). TSB in alerts and dashboard is the day's CTL − ATL (the front's rule), unlike `/trainingLoadByDay` (previous day). `workoutRpe` is stored × 10; the dashboard divides by 10.
 - **Week planning:** the `weeks` collection (`date`, `weekTypeId`) is joined with `weekTypes` (`weekTypeId`, `label`: Base/Récupération/Intensive/Spécifique) by `/weekTypes`. It is populated manually through `scripts.set_week_data`.

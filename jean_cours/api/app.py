@@ -6,7 +6,9 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from jean_cours.api.schemas import (ActivityMetrics, DistanceWeeks, ErrorDetail, HrTimeInZoneWeeks,
-                                   PowerTimeInZoneWeeks, TrainingLoadDays, TrainingLoadWeeks, WeeklyMetrics, WeekType)
+                                   PowerTimeInZoneWeeks, SeasonDashboard, TrainingLoadDays, TrainingLoadWeeks,
+                                   WeekDashboard, WeeklyMetrics, WeekType)
+from jean_cours.stats.dashboard import season_dashboard, week_dashboard
 from jean_cours.stats.pipelines import RUNNING_TYPES, ActivityFilter
 from jean_cours.stats.weekly import (NoThresholds, get_average_metric_list_by_week, get_cumulative_metric_list_by_week,
                                      get_distance, get_hr_time_in_zone, get_indexes, get_metric_list_by_activity,
@@ -29,6 +31,7 @@ NO_THRESHOLDS = {409: {"model": ErrorDetail, "description": "No heart-rate thres
 WEEKLY = "Weekly stats"
 DAILY = "Daily stats"
 PLANNING = "Planning"
+DASHBOARD = "Dashboard"
 
 Metrics = Annotated[list[str], Query(
     description="Garmin activity field names. Repeat the parameter for several.",
@@ -108,6 +111,31 @@ async def metrics_by_activity(
     types: Types = list(RUNNING_TYPES),
 ):
     return get_metric_list_by_activity(year, week, metrics, tuple(types))
+
+
+@app.get("/dashboard/week", tags=[DASHBOARD], response_model=WeekDashboard,
+         summary="Week page: every metric with its alert level, ready to display",
+         description="Running types only. Alerts read the whole history before the week. "
+                     "Without a stored HR threshold, tss, tsb, ramp, drop and mono are null.")
+async def dashboard_week(
+    monday: Annotated[date, Query(description="Monday of the week, YYYY-MM-DD.", examples=["2027-03-08"])],
+):
+    if monday.weekday() != 0:
+        raise HTTPException(status_code=422, detail="'monday' must be a Monday.")
+    return week_dashboard(monday)
+
+
+@app.get("/dashboard/season", tags=[DASHBOARD], response_model=SeasonDashboard,
+         summary="Season page: every metric, one value per week, ready to display",
+         description="Running types only. Both bounds are widened to whole ISO weeks. "
+                     "Without a stored HR threshold, tss, tsb, ramp, drop and mono are null.")
+async def dashboard_season(
+    start: Annotated[date, Query(alias="from", description="First day of the season.")],
+    end: Annotated[date, Query(alias="to", description="Last day of the season.")],
+):
+    if start > end:
+        raise HTTPException(status_code=422, detail="'from' must be on or before 'to'.")
+    return season_dashboard(start, end)
 
 
 @app.get("/weekTypes", tags=[PLANNING], response_model=list[WeekType], summary="Planned type of each week")

@@ -86,6 +86,29 @@ def fetch_from_date(client: Garmin, date: date, until: date | None = None) -> li
     return activity_list
 
 
+def fetch_hrv(client: Garmin, day: date) -> dict | None:
+    """Fetches the HRV status of the night ending on `day`.
+
+    Returns:
+        The night's average, the 7-night average, the usual range (baseline) and Garmin's status,
+        or None when Garmin has no HRV for that day.
+    """
+    data = client.get_hrv_data(day.isoformat())
+    summary = (data or {}).get("hrvSummary")
+    if not summary:
+        return None
+    baseline = summary.get("baseline") or {}
+    return {
+        "date": datetime.combine(day, datetime.min.time()),
+        "lastNightAvg": summary.get("lastNightAvg"),
+        "weeklyAvg": summary.get("weeklyAvg"),
+        "baselineLow": baseline.get("balancedLow"),
+        "baselineHigh": baseline.get("balancedUpper"),
+        "lowUpper": baseline.get("lowUpper"),
+        "status": summary.get("status"),
+    }
+
+
 def __fetch_fit_from_id(client: Garmin, id: str) -> bytes:
     return client.download_activity(activity_id=id, dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
 

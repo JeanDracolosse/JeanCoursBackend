@@ -181,3 +181,44 @@ def whenDownloadFitFromId_thenReturnsWorkoutFeelAndRpe(monkeypatch):
     # Then
     assert result == {"activityId": "42", "workoutFeel": 50, "workoutRpe": 30}
     assert client.downloaded_ids == ["42"]
+
+
+class _FakeHrvClient:
+    """Answers get_hrv_data like garminconnect 0.3: a dict with hrvSummary, or None without data."""
+
+    def __init__(self, data):
+        self.data = data
+        self.requested = []
+
+    def get_hrv_data(self, cdate):
+        self.requested.append(cdate)
+        return self.data
+
+
+def whenFetchHrv_thenKeepsAveragesBaselineAndStatus():
+    # Given
+    client = _FakeHrvClient({"hrvSummary": {
+        "calendarDate": "2027-03-10", "weeklyAvg": 47, "lastNightAvg": 44, "lastNight5MinHigh": 70,
+        "status": "UNBALANCED", "feedbackPhrase": "HRV_UNBALANCED_2",
+        "baseline": {"lowUpper": 41, "balancedLow": 48, "balancedUpper": 62, "markerValue": 0.3},
+    }, "hrvReadings": []})
+
+    # When
+    result = garmin.fetch_hrv(client, datetime(2027, 3, 10).date())
+
+    # Then
+    assert client.requested == ["2027-03-10"]
+    assert result == {"date": datetime(2027, 3, 10), "lastNightAvg": 44, "weeklyAvg": 47,
+                      "baselineLow": 48, "baselineHigh": 62, "lowUpper": 41, "status": "UNBALANCED"}
+
+
+@pytest.mark.parametrize("data", [None, {}, {"hrvSummary": None}])
+def whenFetchHrv_thenReturnsNoneWithoutData(data):
+    # Given
+    client = _FakeHrvClient(data)
+
+    # When
+    result = garmin.fetch_hrv(client, datetime(2027, 3, 10).date())
+
+    # Then
+    assert result is None

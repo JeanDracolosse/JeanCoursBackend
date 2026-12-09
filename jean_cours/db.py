@@ -26,12 +26,14 @@ configuration_collection = database.get_collection("configuration")
 week_type_collection = database.get_collection("weekTypes")
 week_collection = database.get_collection("weeks")
 threshold_collection = database.get_collection("thresholds")
+wellness_collection = database.get_collection("wellness")
 
 UNIQUE_INDEXES = {
     activities_collection: "activityId",
     week_type_collection: "weekTypeId",
     week_collection: "date",
     threshold_collection: "date",
+    wellness_collection: "date",
 }
 
 
@@ -58,6 +60,11 @@ def upsert_week(week: dict) -> None:
 
 def upsert_threshold(threshold: dict) -> None:
     threshold_collection.update_one({"date": threshold["date"]}, {"$set": threshold}, upsert=True)
+
+
+def upsert_wellness(wellness: dict) -> None:
+    """Stores one day of wellness data (HRV), keyed on its `date` (a datetime at midnight)."""
+    wellness_collection.update_one({"date": wellness["date"]}, {"$set": wellness}, upsert=True)
 
 
 def get_last_date() -> date:
