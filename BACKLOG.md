@@ -7,7 +7,6 @@ One topic at a time. Move an item to Done when it's committed.
 - [ ] Check the Garmin login on garminconnect 0.3: tokens are now in `ressources/token/garmin_tokens.json`. The old `oauth1_token.json` / `oauth2_token.json` can be deleted once a sync works.
 - [ ] **Security, API exposed on the web**: authentication, CORS limited to the frontend origin, rate limiting, a read-only Mongo user for the API
 
-- [ ] Week planning is unread since `/weekTypes` was removed: delete `scripts/set_week_data`, `upsert_week(_type)`, the `weeks`/`weekTypes` indexes, then drop both collections in Atlas? (Also drop the `POST /weeks` item below.)
 - [ ] Dashboard reads the activities twice per request (`_load_runs` and `weekly.get_training_load_by_day`): compute hrTSS from the runs already loaded; maybe run runs, thresholds and wellness queries concurrently
 - [ ] Check the real `get_hrv_data` shape and the `workoutRpe` scale (× 10?) after a real sync
 - [ ] HRV backfill: one Garmin call per day; try `get_hrv_data_range` for long ranges
@@ -44,11 +43,11 @@ One topic at a time. Move an item to Done when it's committed.
 ## Other
 
 - [ ] Automatic daily sync: a local scheduled task running `scripts.sync_garmin` (there is no sync route anymore)
-- [ ] `POST /weeks` to set week types from the frontend (replaces editing `scripts/set_week_data.py`; needs auth first)
 - [ ] Importing `jean_cours.db` connects to Atlas, so even `--help` on a script needs the database
 
 ## Done
 
+- [x] Remove week planning (`scripts/set_week_data`, `weeks` / `weekTypes` collections): the front's YAML holds the plan
 - [x] Remove the old routes the front no longer calls: only `/dashboard/week` and `/dashboard/season` remain
 - [x] CLAUDE.md, `.gitignore` for Garmin tokens
 - [x] pytest suite

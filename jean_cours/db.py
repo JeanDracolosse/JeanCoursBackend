@@ -23,15 +23,11 @@ def _get_database() -> Database:
 database = _get_database()
 activities_collection = database.get_collection("activities")
 configuration_collection = database.get_collection("configuration")
-week_type_collection = database.get_collection("weekTypes")
-week_collection = database.get_collection("weeks")
 threshold_collection = database.get_collection("thresholds")
 wellness_collection = database.get_collection("wellness")
 
 UNIQUE_INDEXES = {
     activities_collection: "activityId",
-    week_type_collection: "weekTypeId",
-    week_collection: "date",
     threshold_collection: "date",
     wellness_collection: "date",
 }
@@ -48,14 +44,6 @@ def ensure_indexes() -> None:
 
 def upsert_activity(activity: dict) -> None:
     activities_collection.update_one({"activityId": activity["activityId"]}, {"$set": activity}, upsert=True)
-
-
-def upsert_week_type(week_type: dict) -> None:
-    week_type_collection.update_one({"weekTypeId": week_type["weekTypeId"]}, {"$set": week_type}, upsert=True)
-
-
-def upsert_week(week: dict) -> None:
-    week_collection.update_one({"date": week["date"]}, {"$set": week}, upsert=True)
 
 
 def upsert_threshold(threshold: dict) -> None:
