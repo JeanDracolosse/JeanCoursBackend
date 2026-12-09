@@ -136,9 +136,9 @@ def _load_runs(last_day: date) -> dict[date, Runs]:
     return by_day
 
 
-def _load_training_load(last_day: date) -> dict[date, Load] | None:
+def _load_training_load(last_day: date, today: date) -> dict[date, Load] | None:
     try:
-        daily = get_training_load_by_day(ActivityFilter(end=last_day))
+        daily = get_training_load_by_day(last_day, today)
     except NoThresholds:
         return None
     return {day: Load(tss, ctl, atl) for day, tss, ctl, atl in zip(daily["date"], daily["tss"], daily["ctl"], daily["atl"])}
@@ -162,7 +162,7 @@ def load_history(first_monday: date, last_monday: date, today: date | None = Non
     today = today or date.today()
     last_day = last_monday + timedelta(days=6)
     runs = _load_runs(last_day)
-    load = _load_training_load(last_day)
+    load = _load_training_load(last_day, today)
     wellness = _load_wellness(last_day)
     first = min([first_monday, *(week_monday(day) for day in runs)])
     mondays = _mondays(first, last_monday)

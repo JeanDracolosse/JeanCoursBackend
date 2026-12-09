@@ -2,7 +2,7 @@
 
 Fields of an activity document in the `activities` collection, read from a 2026 run (2026-11-20). Names and types only.
 
-Any numeric field works with the `metrics` query parameter of `/metricsSumByWeek`, `/metricsAvgByWeek` and `/metricsByActivity`.
+The dashboard reads some of them (`stats/dashboard.py`); the list helps when adding a metric.
 
 Units follow Garmin's activity JSON: seconds, meters, meters per second, bpm, watts.
 

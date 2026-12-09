@@ -14,7 +14,7 @@ py -3.15 -m venv .venv
 .venv/Scripts/python.exe -m scripts.sync_garmin          # Garmin activities + HRV -> Atlas
 ```
 
-## Dashboard routes
+## Routes
 
 | Route | Page |
 |---|---|
@@ -22,9 +22,6 @@ py -3.15 -m venv .venv
 | `GET /dashboard/season?from=YYYY-MM-DD&to=YYYY-MM-DD` | One value per week for the same metrics, plus hours and D+ per week |
 
 Each metric comes ready to display: `display` text (fr-FR), `level` (`ok` / `orange` / `red`, alerts and VFC only), threshold lines and a reference line in the series' unit.
-
-The front calls only these two routes. The other routes (`/index`, `/distance`, `/hrTimeInZone`, `/powerTimeInZone`, `/metricsSumByWeek`, `/metricsAvgByWeek`, `/trainingLoad`, `/trainingLoadByDay`, `/metricsByActivity`, `/weekTypes`) have no caller left and can be removed.
-
 ## Environment variables
 
 Local values go in `.env` (gitignored). On Vercel, set them in the project's environment variables.
