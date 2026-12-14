@@ -42,8 +42,58 @@ def whenWeekDashboard_thenComparesPeaksWithTheFourWeeksBefore(ten_weeks_then_a_b
     assert [(line["value"], line["display"], line["level"]) for line in hours["thresholds"]] == [
         (pytest.approx(4.8), "+20 %", "orange"), (pytest.approx(5.6), "+40 %", "red")]
     long = _by_id(body)["long"]
-    assert (long["display"], long["reference"]["label"]) == ("6 h · +50 %", "max")
+    assert (long["display"], long["level"]) == ("6 h contre 4 h le 10 mars", "red")
+    assert long["reference"] == {"value": 4, "display": "4 h", "label": "max 30 j"}
     assert body["status"] == "stop"
+
+
+@pytest.fixture
+def spring_2026():
+    """The real runs behind the control case: the 29 March trail, 4 h 25 on 13 April, 5 h on 4 May."""
+    runs = [(date(2026, 3, 29), 6 + 16 / 60), (date(2026, 4, 7), 1), (date(2026, 4, 13), 4 + 25 / 60),
+            (date(2026, 4, 20), 2), (date(2026, 4, 27), 2), (date(2026, 5, 4), 5)]
+    db.activities_collection.insert_many([_run(k, day, hours) for k, (day, hours) in enumerate(runs)])
+
+
+@pytest.mark.parametrize("monday", [date(2026, 4, 6), date(2026, 4, 13), date(2026, 4, 20), date(2026, 4, 27)])
+def whenWeekDashboard_thenAprilRunsAreNotTooLongAfterTheTrail(spring_2026, monday):
+    # Given
+    today = date(2026, 6, 1)
+
+    # When
+    body = dashboard.week_dashboard(monday, today=today)
+
+    # Then
+    assert _by_id(body)["long"]["level"] == "ok"
+
+
+def whenWeekDashboard_thenRunOf4MayIsTooLongAgainst13April(spring_2026):
+    # Given
+    monday = date(2026, 5, 4)
+
+    # When
+    body = dashboard.week_dashboard(monday, today=date(2026, 6, 1))
+
+    # Then
+    long = _by_id(body)["long"]
+    assert (long["display"], long["level"]) == ("5 h contre 4 h 25 le 13 avril", "orange")
+    assert long["value"] == pytest.approx(13.2, abs=0.1)
+    assert [(line["display"], line["level"]) for line in long["thresholds"]] == [("+10 %", "orange"), ("+30 %", "red")]
+    assert long["series"][0]["level"] == "orange"
+
+
+def whenSeasonDashboard_thenLongPlotsEachWeeksWorstRun(spring_2026):
+    # Given
+    first, last = date(2026, 4, 27), date(2026, 5, 4)
+
+    # When
+    body = dashboard.season_dashboard(first, last, today=date(2026, 6, 1))
+
+    # Then
+    long = _by_id(body)["long"]
+    assert [point["level"] for point in long["series"]] == ["ok", "orange"]
+    assert long["series"][1]["display"] == "+13 %"
+    assert long["display"] == "5 h contre 4 h 25 le 13 avril"
 
 
 def whenWeekDashboard_thenDaysStillToComeAreNull(ten_weeks_then_a_big_one):

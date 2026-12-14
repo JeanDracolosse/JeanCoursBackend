@@ -1,15 +1,18 @@
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
 from jean_cours.stats.alerts import (
+    SessionCheck,
     Thresholds,
     WeekFacts,
     alerts_by_week,
+    check_sessions,
     hrv_level,
     monotony,
     read_thresholds,
     week_status,
+    worst_session,
 )
 
 
@@ -18,7 +21,6 @@ def week(**overrides) -> WeekFacts:
         monday=date(2026, 1, 5),
         hours=7.9,
         elevation=2110,
-        longest=2.6,
         ctl=50,
         atl=55,
         ctl_before=50,
@@ -42,7 +44,7 @@ def whenAlertsByWeek_thenWeekOf11May2026IsStop():
     # Given
     facts = [
         *history(),
-        week(hours=7.9 * 1.45, elevation=2110 * 1.48, longest=2.6 * 1.15, ctl_before=52.4, ctl=58.4, atl=79.4),
+        week(hours=7.9 * 1.45, elevation=2110 * 1.48, ctl_before=52.4, ctl=58.4, atl=79.4),
     ]
 
     # When
@@ -64,7 +66,7 @@ def whenAlertsByWeek_thenWeekOf16February2026HasNoAlert():
     # Given
     facts = [
         *history(),
-        week(hours=7.9 * 1.06, elevation=2110 * 1.12, longest=2.6 * 0.9, ctl_before=50, ctl=51.8, atl=59.8,
+        week(hours=7.9 * 1.06, elevation=2110 * 1.12, ctl_before=50, ctl=51.8, atl=59.8,
              rest_days=3),
     ]
 
@@ -95,15 +97,15 @@ def whenAlertsByWeek_thenBigWeekRaisesHoursOrangeRampOrangeAndDplusRed():
 def whenAlertsByWeek_thenPeakAlertsSleepUnder3HoursOfAverage():
     # Given
     facts = [
-        *[week(hours=2, longest=1) for _ in range(5)],
-        week(hours=4, elevation=4000, longest=2),
+        *[week(hours=2) for _ in range(5)],
+        week(hours=4, elevation=4000),
     ]
 
     # When
     by_id = last_alerts(facts).by_id()
 
     # Then
-    for id in ("hours", "dplus", "long"):
+    for id in ("hours", "dplus"):
         assert by_id[id].level == "ok"
         assert by_id[id].asleep is True
     assert by_id["hours"].value == pytest.approx(100)
@@ -111,26 +113,149 @@ def whenAlertsByWeek_thenPeakAlertsSleepUnder3HoursOfAverage():
 
 def whenAlertsByWeek_thenPeakAlertsKeepTheirAmount():
     # Given
-    facts = [*history(), week(hours=11.5, elevation=3120, longest=3)]
+    facts = [*history(), week(hours=11.5, elevation=3120)]
 
     # When
     by_id = last_alerts(facts).by_id()
 
     # Then
-    assert [by_id["hours"].amount, by_id["dplus"].amount, by_id["long"].amount] == [11.5, 3120, 3]
+    assert [by_id["hours"].amount, by_id["dplus"].amount] == [11.5, 3120]
     assert by_id["tsb"].amount is None
 
 
 def whenAlertsByWeek_thenPeakAlertsKeepTheirReference():
     # Given
-    facts = [*history(), week(hours=11.5, elevation=3120, longest=3)]
+    facts = [*history(), week(hours=11.5, elevation=3120)]
 
     # When
     by_id = last_alerts(facts).by_id()
 
     # Then
     assert by_id["hours"].reference == pytest.approx(7.9)
-    assert by_id["long"].reference == pytest.approx(2.6)
+
+
+def whenAlertsByWeek_thenLongIsTheWorstRunOfTheWeek():
+    # Given
+    worst = SessionCheck(start=datetime(2026, 5, 4, 8), hours=5, reference=4.25,
+                         reference_start=datetime(2026, 4, 13, 9), change=17.6, level="orange")
+    facts = [*history(), week(session=worst)]
+
+    # When
+    long = last_alerts(facts).by_id()["long"]
+
+    # Then
+    assert (long.value, long.level, long.amount, long.reference) == (17.6, "orange", 5, 4.25)
+    assert long.reference_day == date(2026, 4, 13)
+    assert long.asleep is False
+
+
+def whenAlertsByWeek_thenLongIsNoneWithoutRuns():
+    # Given
+    facts = [*history(), week(session=None)]
+
+    # When
+    long = last_alerts(facts).by_id()["long"]
+
+    # Then
+    assert (long.value, long.level) == (None, "ok")
+
+
+def run(day: int, hour: int, hours: float, month: int = 4) -> tuple[datetime, float]:
+    return datetime(2026, month, day, hour), hours
+
+
+def whenCheckSessions_thenComparesWithTheLongestOf30DaysBefore():
+    # Given
+    runs = [run(1, 8, 3), run(10, 8, 4), run(20, 8, 4.6)]
+
+    # When
+    checks = check_sessions(runs, Thresholds())
+
+    # Then
+    last = checks[-1]
+    assert (last.reference, last.reference_start) == (4, datetime(2026, 4, 10, 8))
+    assert last.change == pytest.approx(15)
+    assert last.level == "orange"
+
+
+def whenCheckSessions_thenSecondRunOfADayIsComparedWithTheFirst():
+    # Given
+    runs = [run(1, 18, 2), run(1, 8, 1)]
+
+    # When
+    checks = check_sessions(runs, Thresholds())
+
+    # Then
+    assert [(check.hours, check.reference, check.level) for check in checks] == [(1, None, "ok"), (2, 1, "red")]
+
+
+def whenCheckSessions_thenRunOutsideTheWindowIsNotAReference():
+    # Given
+    runs = [run(1, 8, 6), run(2, 8, 2, month=5), run(1, 8, 2.1, month=5)]
+
+    # When
+    checks = check_sessions(runs, Thresholds())
+
+    # Then
+    may_1, may_2 = checks[1], checks[2]
+    assert may_1.reference == 6
+    assert (may_2.reference, may_2.level) == (2.1, "ok")
+
+
+@pytest.mark.parametrize("hours, level", [(2.19, "ok"), (2.21, "orange"), (2.59, "orange"), (2.61, "red")])
+def whenCheckSessions_thenOrangeAbove10AndRedAbove30Percent(hours, level):
+    # Given
+    runs = [run(1, 8, 2), run(2, 8, hours)]
+
+    # When
+    checks = check_sessions(runs, Thresholds())
+
+    # Then
+    assert checks[-1].level == level
+
+
+def whenCheckSessions_thenNoReferenceIsOk():
+    # Given
+    runs = [run(1, 8, 5)]
+
+    # When
+    checks = check_sessions(runs, Thresholds())
+
+    # Then
+    assert (checks[0].reference, checks[0].change, checks[0].level) == (None, None, "ok")
+
+
+def whenWorstSession_thenWorstLevelWins():
+    # Given
+    checks = check_sessions([run(1, 8, 2), run(2, 8, 2.5), run(3, 8, 4)], Thresholds())
+
+    # When
+    worst = worst_session(checks)
+
+    # Then
+    assert (worst.hours, worst.level) == (4, "red")
+
+
+def whenWorstSession_thenNoneWithoutRuns():
+    # Given
+    checks = []
+
+    # When
+    worst = worst_session(checks)
+
+    # Then
+    assert worst is None
+
+
+def whenReadThresholds_thenReadsSessionVariables():
+    # Given
+    env = {"ALERT_SESSION_ORANGE": "0.15", "ALERT_SESSION_RED": "0.4", "ALERT_SESSION_WINDOW_DAYS": "28"}
+
+    # When
+    thresholds = read_thresholds(env)
+
+    # Then
+    assert (thresholds.session_orange, thresholds.session_red, thresholds.session_window_days) == (0.15, 0.4, 28)
 
 
 def whenAlertsByWeek_thenRestDaysUnderMinimumAreOrange():

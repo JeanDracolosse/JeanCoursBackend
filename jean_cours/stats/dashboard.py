@@ -8,8 +8,8 @@ from datetime import date, datetime, time, timedelta
 
 from jean_cours.db import activities_collection, wellness_collection
 from jean_cours.stats import formatting as fmt
-from jean_cours.stats.alerts import (Alert, Thresholds, WeekAlerts, WeekFacts, alerts_by_week, hrv_level,
-                                     read_thresholds, week_status)
+from jean_cours.stats.alerts import (Alert, SessionCheck, Thresholds, WeekAlerts, WeekFacts, alerts_by_week,
+                                     check_sessions, hrv_level, read_thresholds, week_status, worst_session)
 from jean_cours.stats.pipelines import ActivityFilter, activity_match, week_monday
 from jean_cours.stats.weekly import NoThresholds, get_training_load_by_day
 
@@ -24,7 +24,7 @@ AVERAGE_4 = "vs moy. 4 sem."
 DEFINITIONS = {
     "hours": ("Charge", "Heures", AVERAGE_4),
     "dplus": ("Charge", "D+", AVERAGE_4),
-    "long": ("Charge", "Plus longue sortie", "vs max 4 sem."),
+    "long": ("Charge", "Sortie trop longue", "vs max 30 j"),
     "streak": ("Charge", "Progression continue", AVERAGE_4),
     "distance": ("Charge", "Distance", None),
     "tss": ("Charge", "Charge (TSS)", None),
@@ -105,6 +105,17 @@ class History:
     mondays: list[date]
     facts: list[WeekFacts]
     alerts: list[WeekAlerts]
+    # Every run against the longest of the window before it, oldest first.
+    sessions: list[SessionCheck] = field(default_factory=list)
+    sessions_by_day: dict[date, list[SessionCheck]] = field(init=False)
+
+    def __post_init__(self):
+        self.sessions_by_day = {}
+        for check in self.sessions:
+            self.sessions_by_day.setdefault(check.start.date(), []).append(check)
+
+    def day_sessions(self, days: list[date]) -> list[SessionCheck]:
+        return [check for day in days for check in self.sessions_by_day.get(day, [])]
 
     def week_runs(self, monday: date) -> Runs:
         total = Runs()
@@ -128,12 +139,16 @@ def _mondays(first: date, last: date) -> list[date]:
     return [first + timedelta(weeks=offset) for offset in range((last - first).days // 7 + 1)]
 
 
-def _load_runs(last_day: date) -> dict[date, Runs]:
+def _load_runs(last_day: date) -> tuple[dict[date, Runs], list[tuple[datetime, float]]]:
+    """Runs summed by day, and each run alone as (start, hours) for the per-run alert."""
     projection = {name: 1 for name in ("startTimeLocal", "duration", "elevationGain", "distance", *AVERAGED, *ZONES)}
     by_day: dict[date, Runs] = {}
+    each: list[tuple[datetime, float]] = []
     for doc in activities_collection.find(activity_match(ActivityFilter(end=last_day)), projection):
-        by_day.setdefault(doc["startTimeLocal"].date(), Runs()).add(_run(doc))
-    return by_day
+        run = _run(doc)
+        by_day.setdefault(doc["startTimeLocal"].date(), Runs()).add(run)
+        each.append((doc["startTimeLocal"], run.duration / 3600))
+    return by_day, each
 
 
 def _load_training_load(last_day: date, today: date) -> dict[date, Load] | None:
@@ -161,12 +176,13 @@ def load_history(first_monday: date, last_monday: date, today: date | None = Non
     """Loads the history from the first run (or `first_monday` if earlier) to the end of `last_monday`'s week."""
     today = today or date.today()
     last_day = last_monday + timedelta(days=6)
-    runs = _load_runs(last_day)
+    runs, each_run = _load_runs(last_day)
     load = _load_training_load(last_day, today)
     wellness = _load_wellness(last_day)
     first = min([first_monday, *(week_monday(day) for day in runs)])
     mondays = _mondays(first, last_monday)
-    history = History(today, read_thresholds(), runs, load, wellness, mondays, [], [])
+    thresholds = read_thresholds()
+    history = History(today, thresholds, runs, load, wellness, mondays, [], [], check_sessions(each_run, thresholds))
     history.facts = [_week_facts(history, monday) for monday in mondays]
     history.alerts = alerts_by_week(history.facts, history.thresholds)
     return history
@@ -189,7 +205,7 @@ def _week_facts(history: History, monday: date) -> WeekFacts:
         monday=monday,
         hours=week.duration / 3600,
         elevation=week.elevation,
-        longest=week.longest / 3600,
+        session=worst_session(history.day_sessions(days)),
         ctl=None if last is None else history.load[last].ctl,
         atl=None if last is None else history.load[last].atl,
         ctl_before=None if before is None else history.load[before].ctl,
@@ -258,6 +274,13 @@ def _count_lines(id: str, t: Thresholds) -> list[dict]:
 def _tsb_lines(t: Thresholds) -> list[dict]:
     return [_line(t.tsb_orange_below, fmt.number(t.tsb_orange_below), "orange"),
             _line(t.tsb_red_below, fmt.number(t.tsb_red_below), "red")]
+
+
+def _session_lines(t: Thresholds, reference: float | None = None) -> list[dict]:
+    """Too-long-run lines: in hours over the reference run (week page), in % without a reference (season page)."""
+    ratios = [(t.session_orange, "orange"), (t.session_red, "red")]
+    return [_line(ratio * 100 if reference is None else reference * (1 + ratio), fmt.percent(ratio * 100), level)
+            for ratio, level in ratios]
 
 
 def _mono_lines(t: Thresholds) -> list[dict]:
@@ -344,12 +367,16 @@ def week_dashboard(monday: date, today: date | None = None) -> dict:
     week = history.week_runs(monday)
     known = [day <= history.today for day in days]
 
-    def daily(value_of, display) -> list[dict]:
+    def daily(value_of, display, level_of=lambda day: None) -> list[dict]:
         points = []
         for day, is_known in zip(days, known):
             value = value_of(day) if is_known else None
-            points.append(_point(day, value, display(value)))
+            points.append(_point(day, value, display(value), level_of(day)))
         return points
+
+    def worst_of(day: date) -> str | None:
+        worst = worst_session(history.day_sessions([day]))
+        return worst and worst.level
 
     def cumulative(field_name: str, scale: float, display) -> list[dict]:
         total, points = 0.0, []
@@ -395,9 +422,10 @@ def week_dashboard(monday: date, today: date | None = None) -> dict:
         _alert_metric(dplus, _peak_display(dplus, fmt.meters), thresholds=peak_lines(dplus.reference),
                       reference=_reference(dplus.reference, fmt.number(dplus.reference), "moy."),
                       series=cumulative("elevation", 1, fmt.number)),
-        _alert_metric(long, _peak_display(long, fmt.hours), thresholds=peak_lines(long.reference),
-                      reference=_reference(long.reference, fmt.hours(long.reference), "max"),
-                      series=daily(lambda day: ran(day).longest / 3600 if ran(day) else None, fmt.hours)),
+        _alert_metric(long, fmt.session(long.amount, long.reference, long.reference_day),
+                      thresholds=[] if long.reference is None else _session_lines(t, long.reference),
+                      reference=_reference(long.reference, fmt.hours(long.reference), "max 30 j"),
+                      series=daily(lambda day: ran(day).longest / 3600 if ran(day) else None, fmt.hours, worst_of)),
         _alert_metric(alerts["streak"], fmt.weeks(alerts["streak"].value), thresholds=_count_lines("streak", t),
                       series=weekly("streak", fmt.number)),
         _metric("distance", week.distance / 1000, fmt.km(week.distance),
@@ -474,7 +502,10 @@ def season_dashboard(start: date, end: date, today: date | None = None) -> dict:
 
     metrics = [
         *[_alert_metric(alerts[id], fmt.percent(alerts[id].value), thresholds=peak_lines, series=series(id, fmt.percent))
-          for id in ("hours", "dplus", "long")],
+          for id in ("hours", "dplus")],
+        _alert_metric(alerts["long"], fmt.session(alerts["long"].amount, alerts["long"].reference,
+                                                  alerts["long"].reference_day),
+                      thresholds=_session_lines(t), series=series("long", fmt.percent)),
         _alert_metric(alerts["streak"], fmt.weeks(alerts["streak"].value), thresholds=_count_lines("streak", t),
                       series=series("streak", fmt.number)),
         _metric("distance", shown_runs.distance / 1000, fmt.km(shown_runs.distance),

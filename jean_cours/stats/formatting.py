@@ -3,6 +3,7 @@
 Every function returns None for None.
 """
 import math
+from datetime import date
 
 MINUS = "−"
 # Thousands separator of fr-FR (narrow no-break space).
@@ -33,6 +34,24 @@ def hours(value: float | None) -> str | None:
     minutes = int(round_half_up(value * 60))
     rest = minutes % 60
     return f"{minutes // 60} h" + (f" {rest:02d}" if rest else "")
+
+
+MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+          "novembre", "décembre")
+
+
+def day_month(day: date | None) -> str | None:
+    """A day as "13 avril"."""
+    return None if day is None else f"{day.day} {MONTHS[day.month - 1]}"
+
+
+def session(hours_value: float | None, reference: float | None, day: date | None) -> str | None:
+    """A run and the one it is compared with: "5 h contre 4 h 25 le 13 avril", or "5 h" without reference."""
+    if hours_value is None:
+        return None
+    if reference is None or day is None:
+        return hours(hours_value)
+    return f"{hours(hours_value)} contre {hours(reference)} le {day_month(day)}"
 
 
 def meters(value: float | None) -> str | None:

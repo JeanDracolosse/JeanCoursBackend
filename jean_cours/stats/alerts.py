@@ -2,7 +2,7 @@
 import math
 import os
 from dataclasses import dataclass, field, fields
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 Level = Literal["ok", "orange", "red"]
@@ -25,6 +25,9 @@ class Thresholds:
     ctl_drop_weeks: float = 3
     monotony_orange: float = 2
     rest_days_min: float = 2
+    session_orange: float = 0.1
+    session_red: float = 0.3
+    session_window_days: float = 30
 
 
 ENV_NAMES = {
@@ -42,6 +45,9 @@ ENV_NAMES = {
     "ctl_drop_weeks": "CTL_DROP_WEEKS",
     "monotony_orange": "MONOTONY_ORANGE",
     "rest_days_min": "REST_DAYS_MIN",
+    "session_orange": "ALERT_SESSION_ORANGE",
+    "session_red": "ALERT_SESSION_RED",
+    "session_window_days": "ALERT_SESSION_WINDOW_DAYS",
 }
 
 
@@ -63,14 +69,67 @@ def read_thresholds(env=None) -> Thresholds:
     return Thresholds(**values)
 
 
+@dataclass(frozen=True)
+class SessionCheck:
+    """One run against the longest run of the days before it."""
+    start: datetime
+    hours: float
+    # Longest run of the window before, in hours; None when the window has no run.
+    reference: float | None
+    reference_start: datetime | None
+    # % change vs the reference.
+    change: float | None
+    level: Level
+
+
+def check_sessions(runs: list[tuple[datetime, float]], t: Thresholds = Thresholds()) -> list[SessionCheck]:
+    """Compares every run with the longest run that started in the window before it.
+
+    Args:
+        runs: (start, hours) of each run, in any order. Runs of the same day stay apart: a second run of the day is
+            compared with the first.
+        t: Thresholds.
+
+    Returns:
+        One check per run, oldest first. Between equal references, the most recent one is named.
+    """
+    ordered = sorted(runs)
+    window = timedelta(days=t.session_window_days)
+    checks = []
+    first = 0
+    for i, (start, hours) in enumerate(ordered):
+        while ordered[first][0] < start - window:
+            first += 1
+        reference = None
+        # Only the window is read: runs are sorted. A run starting at the same time is not before.
+        for before_start, before_hours in ordered[first:i]:
+            if before_start < start and (reference is None or before_hours >= reference[1]):
+                reference = (before_start, before_hours)
+        change = None if reference is None else change_percent(hours, reference[1])
+        level = "ok" if change is None else _above(change, t.session_orange * 100, t.session_red * 100)
+        checks.append(SessionCheck(start, hours, reference and reference[1], reference and reference[0], change, level))
+    return checks
+
+
+_LEVEL_RANK = {"ok": 0, "orange": 1, "red": 2}
+
+
+def worst_session(checks: list[SessionCheck]) -> SessionCheck | None:
+    """The run a week is judged on: worst level, then biggest change, then the longest. None without runs."""
+    if not checks:
+        return None
+    return max(checks, key=lambda check: (_LEVEL_RANK[check.level],
+                                          -math.inf if check.change is None else check.change, check.hours))
+
+
 @dataclass
 class WeekFacts:
     """What the alerts need to know about one ISO week."""
     monday: date
     hours: float
     elevation: float
-    # Longest run in hours, None without runs data.
-    longest: float | None = None
+    # The week's worst run (worst_session), None without runs.
+    session: SessionCheck | None = None
     # CTL and ATL on the week's last known day, CTL at the end of the week before.
     ctl: float | None = None
     atl: float | None = None
@@ -94,8 +153,10 @@ class Alert:
     asleep: bool = False
     # Peaks only: the amount compared (hours, or meters for D+).
     amount: float | None = None
-    # Peaks only: what the amount is compared with (4-week average, or max for the longest run).
+    # What the amount is compared with: 4-week average, or for long the longest run of the window before.
     reference: float | None = None
+    # Long only: the day of the reference run.
+    reference_day: date | None = None
 
 
 @dataclass(frozen=True)
@@ -134,14 +195,18 @@ def _peak(id: str, value: float, reference: float | None, average_hours: float |
 def _peak_alerts(week: WeekFacts, before: list[WeekFacts] | None, t: Thresholds) -> list[Alert]:
     average_hours = _mean([entry.hours for entry in before]) if before else None
     average_elevation = _mean([entry.elevation for entry in before]) if before else None
-    longest = [entry.longest for entry in before or [] if entry.longest is not None]
-    reference_longest = max(longest) if longest else None
     return [
         _peak("hours", week.hours, average_hours, average_hours, t),
         _peak("dplus", week.elevation, average_elevation, average_hours, t),
-        Alert("long", None, "ok") if week.longest is None
-        else _peak("long", week.longest, reference_longest, average_hours, t),
+        _long_alert(week.session),
     ]
+
+
+def _long_alert(session: SessionCheck | None) -> Alert:
+    if session is None:
+        return Alert("long", None, "ok")
+    return Alert("long", session.change, session.level, amount=session.hours, reference=session.reference,
+                 reference_day=session.reference_start and session.reference_start.date())
 
 
 def ctl_change(week: WeekFacts) -> float | None:

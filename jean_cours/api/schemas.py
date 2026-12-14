@@ -10,7 +10,9 @@ Level = Literal["ok", "orange", "red"]
 DISPLAY = "Text ready to display, fr-FR (e.g. \"1 h 12\", \"5:18 /km\", \"+33 %\", \"2 100 m\"). null when value is null."
 UNITS = ("Units by metric: hours, long and zones in hours; dplus in m; distance in km; tss, tsb and CTL in points; "
          "ramp in CTL points; streak, drop and light in weeks; rest in days; mono a ratio; vfc in ms; "
-         "pace in s/km; hr in bpm; rpe out of 10. Peak alerts (hours, dplus, long) as a card value: % change.")
+         "pace in s/km; hr in bpm; rpe out of 10. Peak alerts (hours, dplus) as a card value: % change. long: the "
+         "week's worst run vs the longest run of the 30 days before it, value in % change, display « 5 h contre 4 h 25 "
+         "le 13 avril », week page series = each day's longest run in hours.")
 
 
 class ThresholdLine(BaseModel):

@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from jean_cours.stats import formatting
@@ -21,6 +23,39 @@ def whenNumber_thenFormatsLikeFrenchLocale(value, decimals, sign, expected):
 
     # Then
     assert text == expected
+
+
+@pytest.mark.parametrize("day, expected", [(date(2026, 4, 13), "13 avril"), (date(2026, 2, 1), "1 février"),
+                                           (date(2026, 8, 15), "15 août")])
+def whenDayMonth_thenWritesTheDayAndTheFrenchMonth(day, expected):
+    # Given
+    # When
+    text = formatting.day_month(day)
+
+    # Then
+    assert text == expected
+
+
+def whenSession_thenNamesTheRunAndItsReference():
+    # Given
+    hours, reference, day = 5, 4 + 25 / 60, date(2026, 4, 13)
+
+    # When
+    text = formatting.session(hours, reference, day)
+
+    # Then
+    assert text == "5 h contre 4 h 25 le 13 avril"
+
+
+def whenSession_thenDurationAloneWithoutReference():
+    # Given
+    hours = 5
+
+    # When
+    text = formatting.session(hours, None, None)
+
+    # Then
+    assert text == "5 h"
 
 
 @pytest.mark.parametrize("value, expected", [(1.2, "1 h 12"), (2, "2 h"), (0.8, "0 h 48"), (0, "0 h")])

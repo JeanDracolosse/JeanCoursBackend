@@ -38,9 +38,9 @@ Optional: a missing, empty or non-numeric value keeps the default. **Add the one
 
 | Variable | Default | Alert |
 |---|---|---|
-| `ALERT_PEAK_ORANGE` | `0.20` | Hours, D+, longest run: orange above +20 % vs the 4 weeks before |
+| `ALERT_PEAK_ORANGE` | `0.20` | Hours, D+: orange above +20 % vs the 4 weeks before |
 | `ALERT_PEAK_RED` | `0.40` | Same, red above +40 % |
-| `ALERT_PEAK_MIN_HOURS` | `3` | Peak alerts stay off while the 4-week average is under 3 h |
+| `ALERT_PEAK_MIN_HOURS` | `3` | Hours and D+ alerts stay off while the 4-week average is under 3 h |
 | `ALERT_STREAK_ABOVE` | `0.15` | A week counts in a streak above +15 % hours vs the 4-week average |
 | `ALERT_STREAK_WEEKS` | `3` | Streak red from 3 weeks |
 | `LIGHT_WEEK_BELOW` | `-0.25` | A finished week is light under −25 % hours vs the 4-week average |
@@ -52,5 +52,8 @@ Optional: a missing, empty or non-numeric value keeps the default. **Add the one
 | `CTL_DROP_WEEKS` | `3` | Orange after 3 weeks of falling CTL (light weeks skipped) |
 | `MONOTONY_ORANGE` | `2` | Orange above a monotony of 2 (mean / standard deviation of 7 daily TSS) |
 | `REST_DAYS_MIN` | `2` | Orange under 2 days without a run |
+| `ALERT_SESSION_ORANGE` | `0.10` | Sortie trop longue: a run is orange above +10 % in duration vs the longest run of the window before it |
+| `ALERT_SESSION_RED` | `0.30` | Same, red above +30 % |
+| `ALERT_SESSION_WINDOW_DAYS` | `30` | The window: the days before each run. Every run is compared, not every day; the week takes its worst run |
 
 HRV (VFC) has no variable: orange when the 7-night average is under Garmin's usual range, red when Garmin rates it low.
