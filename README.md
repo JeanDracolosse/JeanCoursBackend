@@ -41,7 +41,7 @@ Optional: a missing, empty or non-numeric value keeps the default. **Add the one
 | `ALERT_PEAK_ORANGE` | `0.20` | Hours, D+, longest run: orange above +20 % vs the 4 weeks before |
 | `ALERT_PEAK_RED` | `0.40` | Same, red above +40 % |
 | `ALERT_PEAK_MIN_HOURS` | `3` | Peak alerts stay off while the 4-week average is under 3 h |
-| `ALERT_STREAK_ABOVE` | `0.10` | A week counts in a streak above +10 % hours vs the 4-week average |
+| `ALERT_STREAK_ABOVE` | `0.15` | A week counts in a streak above +15 % hours vs the 4-week average |
 | `ALERT_STREAK_WEEKS` | `3` | Streak red from 3 weeks |
 | `LIGHT_WEEK_BELOW` | `-0.25` | A finished week is light under −25 % hours vs the 4-week average |
 | `LIGHT_WEEK_MAX_GAP` | `6` | Orange from 6 weeks since the last light week |

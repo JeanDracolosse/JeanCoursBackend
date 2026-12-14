@@ -215,7 +215,18 @@ def whenAlertsByWeek_thenMonotonyIsOrangeWhenDailyLoadsAreNearlyEqual():
     assert mono.level == "orange"
 
 
-def whenAlertsByWeek_thenStreakIsRedAfter3WeeksAbove10Percent():
+def whenAlertsByWeek_thenStreakIgnoresAWeekAt12Percent():
+    # Given
+    facts = [week(hours=hours) for hours in [5, 5, 5, 5, 5.6]]
+
+    # When
+    streak = last_alerts(facts).by_id()["streak"]
+
+    # Then
+    assert streak.value == 0
+
+
+def whenAlertsByWeek_thenStreakIsRedAfter3WeeksAbove15Percent():
     # Given
     facts = [week(hours=hours) for hours in [5, 5, 5, 5, 6, 7, 8]]
 

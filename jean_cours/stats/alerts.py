@@ -14,7 +14,7 @@ class Thresholds:
     peak_orange: float = 0.2
     peak_red: float = 0.4
     peak_min_hours: float = 3
-    streak_above: float = 0.1
+    streak_above: float = 0.15
     streak_weeks: float = 3
     light_week_below: float = -0.25
     light_week_max_gap: float = 6
