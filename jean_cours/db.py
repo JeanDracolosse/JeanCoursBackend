@@ -4,7 +4,7 @@ Importing this module only resolves the cluster's DNS record (mongodb+srv).
 pymongo connects on the first query. Nothing is written at import.
 """
 import os
-from datetime import date
+from datetime import UTC, date, datetime
 
 from dotenv import load_dotenv
 from pymongo import ASCENDING, MongoClient
@@ -25,6 +25,7 @@ activities_collection = database.get_collection("activities")
 configuration_collection = database.get_collection("configuration")
 threshold_collection = database.get_collection("thresholds")
 wellness_collection = database.get_collection("wellness")
+garmin_tokens_collection = database.get_collection("garminTokens")
 
 UNIQUE_INDEXES = {
     activities_collection: "activityId",
@@ -64,4 +65,45 @@ def get_last_date() -> date:
 
 
 def set_last_date() -> None:
-    configuration_collection.update_many({}, {"$set": {"lastDate": date.today().isoformat()}}, upsert=True)
+    """Stores today as the last sync date, and now (naive UTC) as the last sync time."""
+    configuration_collection.update_many(
+        {}, {"$set": {"lastDate": date.today().isoformat(), "lastSyncAt": utc_now()}}, upsert=True)
+
+
+def utc_now() -> datetime:
+    """Returns now as a naive UTC datetime, the form Mongo gives back."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def claim_sync(slot: datetime, now: datetime, stale_before: datetime) -> bool:
+    """Claims the right to sync, atomically, so concurrent requests don't all sync.
+
+    Args:
+        slot: Naive UTC start of the current sync slot. Already synced since then means no claim.
+        now: Naive UTC time stored as the claim's start.
+        stale_before: A claim started before this is treated as abandoned.
+
+    Returns:
+        Whether this caller won the claim and must sync.
+    """
+    if configuration_collection.find_one() is None:
+        configuration_collection.insert_one({"syncStartedAt": now})
+        return True
+    claimed = configuration_collection.find_one_and_update(
+        {"$and": [
+            {"$or": [{"lastSyncAt": {"$exists": False}}, {"lastSyncAt": {"$lt": slot}}]},
+            {"$or": [{"syncStartedAt": {"$exists": False}}, {"syncStartedAt": {"$lt": stale_before}}]},
+        ]},
+        {"$set": {"syncStartedAt": now}},
+    )
+    return claimed is not None
+
+
+def get_garmin_tokens() -> str | None:
+    """Returns the stored Garmin tokens (encrypted by the sync), or None."""
+    document = garmin_tokens_collection.find_one()
+    return document["tokens"] if document else None
+
+
+def set_garmin_tokens(tokens: str) -> None:
+    garmin_tokens_collection.update_many({}, {"$set": {"tokens": tokens}}, upsert=True)

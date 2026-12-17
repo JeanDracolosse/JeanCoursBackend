@@ -21,6 +21,29 @@ def empty_database():
     yield
 
 
+@pytest.fixture(autouse=True)
+def garmin_syncs(monkeypatch):
+    """Dashboard routes sync Garmin first: the sync is faked and its calls recorded.
+
+    Like the real one, a successful fake sync stores the last sync time.
+    Set `garmin_syncs.error` to make the fake sync raise.
+    """
+    from jean_cours.api import auto_sync
+
+    calls = []
+
+    def fake_update_fit(interactive=False, since=None, until=None, delay=0):
+        calls.append({"interactive": interactive, "since": since, "until": until})
+        if fake_update_fit.error:
+            raise fake_update_fit.error
+        db.set_last_date()
+
+    fake_update_fit.error = None
+    fake_update_fit.calls = calls
+    monkeypatch.setattr(auto_sync, "update_fit", fake_update_fit)
+    return fake_update_fit
+
+
 def _activity(activity_id, start, type_id=1, **fields):
     return {
         "activityId": activity_id,

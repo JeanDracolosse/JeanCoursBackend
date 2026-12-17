@@ -3,6 +3,8 @@ from pathlib import Path
 
 WEB_PACKAGE = Path(__file__).resolve().parents[1] / "jean_cours"
 GARMIN_MODULES = ("garmin_sync", "garminconnect", "garth", "garmin_fit_sdk")
+# The one gate from the web API to the sync: dashboard requests sync Garmin through it.
+GARMIN_GATE = WEB_PACKAGE / "api" / "auto_sync.py"
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -15,9 +17,9 @@ def _imported_modules(path: Path) -> set[str]:
     return modules
 
 
-def whenScanningTheWebPackage_thenNoModuleImportsGarminCode():
+def whenScanningTheWebPackage_thenOnlyTheSyncGateImportsGarminCode():
     # Given
-    modules_by_file = {path: _imported_modules(path) for path in WEB_PACKAGE.rglob("*.py")}
+    modules_by_file = {path: _imported_modules(path) for path in WEB_PACKAGE.rglob("*.py") if path != GARMIN_GATE}
 
     # When
     offenders = {str(path.relative_to(WEB_PACKAGE)): sorted(module for module in modules if module.startswith(GARMIN_MODULES))
@@ -25,3 +27,14 @@ def whenScanningTheWebPackage_thenNoModuleImportsGarminCode():
 
     # Then
     assert {path: modules for path, modules in offenders.items() if modules} == {}
+
+
+def whenScanningTheSyncGate_thenItOnlyImportsTheSyncEntryPoint():
+    # Given
+    modules = _imported_modules(GARMIN_GATE)
+
+    # When
+    garmin_imports = sorted(module for module in modules if module.startswith(GARMIN_MODULES))
+
+    # Then
+    assert garmin_imports == ["garmin_sync.sync"]

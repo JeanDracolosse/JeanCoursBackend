@@ -4,17 +4,26 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from cryptography.fernet import Fernet
 from garminconnect import Garmin, GarminConnectAuthenticationError, GarminConnectConnectionError
 
 import garmin_sync.client as garmin
+from garmin_sync import token_store
+
+
+STORED_TOKENS = '{"di_token": "stored"}'
+SESSION_TOKENS = '{"di_token": "session"}'
 
 
 @pytest.fixture
-def fake_garmin(monkeypatch):
+def fake_garmin(monkeypatch, tmp_path):
     """Fakes the Garmin class and records logins in FakeGarmin.calls.
 
-    Set token_login_errors and needs_mfa to pick a scenario.
+    Sets a test token key and an empty legacy token dir. Set token_login_errors and needs_mfa
+    to pick a scenario. Every client's session tokens are SESSION_TOKENS.
     """
+    monkeypatch.setenv("GARMIN_TOKEN_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(garmin, "LEGACY_TOKEN_DIR", str(tmp_path))
     calls = []
 
     class FakeGarmin:
@@ -23,11 +32,11 @@ def fake_garmin(monkeypatch):
         needs_mfa = False
 
         def __init__(self, email=None, password=None, return_on_mfa=False):
-            self.client = SimpleNamespace(dump=lambda path: calls.append(("dump tokens", path)))
+            self.client = SimpleNamespace(dumps=lambda: SESSION_TOKENS)
 
         def login(self, tokenstore=None):
             if tokenstore:
-                calls.append("token login")
+                calls.append(("token login", tokenstore))
                 if FakeGarmin.token_login_errors:
                     raise FakeGarmin.token_login_errors.pop(0)
                 return None, None
@@ -49,40 +58,66 @@ def no_terminal(monkeypatch):
     monkeypatch.setattr("builtins.input", fail_if_prompted)
 
 
-def whenLogin_thenUsesSavedTokensWithoutPassword(fake_garmin):
+def whenLogin_thenUsesTokensFromMongoWithoutPassword(fake_garmin):
     # Given
+    token_store.save_tokens(STORED_TOKENS)
+
     # When
     client = garmin.login(interactive=False)
 
     # Then
     assert isinstance(client, fake_garmin)
-    assert fake_garmin.calls == ["token login"]
+    assert fake_garmin.calls == [("token login", STORED_TOKENS)]
 
 
-def whenLogin_thenFallsBackToPasswordWhenTokensAreMissing(fake_garmin):
+def whenLogin_thenStoresTheSessionTokensInMongo(fake_garmin):
     # Given
-    fake_garmin.token_login_errors = [FileNotFoundError("no token dir")]
+    token_store.save_tokens(STORED_TOKENS)
 
     # When
     garmin.login(interactive=False)
 
     # Then
-    assert fake_garmin.calls == ["token login", "password login", ("dump tokens", garmin.TOKEN_DIR), "token login"]
+    assert token_store.load_tokens() == SESSION_TOKENS
+
+
+def whenLogin_thenReadsTheLegacyTokenFileWhenMongoHasNone(fake_garmin, tmp_path):
+    # Given
+    (tmp_path / "garmin_tokens.json").write_text(STORED_TOKENS, encoding="utf-8")
+
+    # When
+    garmin.login(interactive=False)
+
+    # Then
+    assert fake_garmin.calls == [("token login", str(tmp_path))]
+    assert token_store.load_tokens() == SESSION_TOKENS
+
+
+def whenLogin_thenFallsBackToPasswordWhenNoTokensAreSaved(fake_garmin):
+    # Given
+    # When
+    garmin.login(interactive=False)
+
+    # Then
+    assert fake_garmin.calls == ["password login", ("token login", SESSION_TOKENS)]
+    assert token_store.load_tokens() == SESSION_TOKENS
 
 
 def whenLogin_thenFallsBackToPasswordWhenTokensAreRejected(fake_garmin):
     # Given
+    token_store.save_tokens(STORED_TOKENS)
     fake_garmin.token_login_errors = [GarminConnectAuthenticationError("token expired")]
 
     # When
     garmin.login(interactive=False)
 
     # Then
-    assert fake_garmin.calls == ["token login", "password login", ("dump tokens", garmin.TOKEN_DIR), "token login"]
+    assert fake_garmin.calls == [("token login", STORED_TOKENS), "password login", ("token login", SESSION_TOKENS)]
 
 
 def whenLogin_thenDoesNotUsePasswordOnConnectionError(fake_garmin):
     # Given
+    token_store.save_tokens(STORED_TOKENS)
     fake_garmin.token_login_errors = [GarminConnectConnectionError("network down")]
 
     # When
@@ -90,12 +125,11 @@ def whenLogin_thenDoesNotUsePasswordOnConnectionError(fake_garmin):
         garmin.login(interactive=False)
 
     # Then
-    assert fake_garmin.calls == ["token login"]
+    assert fake_garmin.calls == [("token login", STORED_TOKENS)]
 
 
 def whenLogin_thenRaisesLoginRequiredWhenMfaNeededAndNotInteractive(fake_garmin, no_terminal):
     # Given
-    fake_garmin.token_login_errors = [GarminConnectAuthenticationError("token expired")]
     fake_garmin.needs_mfa = True
 
     # When
@@ -103,12 +137,11 @@ def whenLogin_thenRaisesLoginRequiredWhenMfaNeededAndNotInteractive(fake_garmin,
         garmin.login(interactive=False)
 
     # Then
-    assert fake_garmin.calls == ["token login", "password login"]
+    assert fake_garmin.calls == ["password login"]
 
 
 def whenLogin_thenPromptsForMfaWhenInteractive(fake_garmin, monkeypatch):
     # Given
-    fake_garmin.token_login_errors = [GarminConnectAuthenticationError("token expired")]
     fake_garmin.needs_mfa = True
     monkeypatch.setattr("builtins.input", lambda prompt="": "123456")
 
@@ -117,12 +150,21 @@ def whenLogin_thenPromptsForMfaWhenInteractive(fake_garmin, monkeypatch):
 
     # Then
     assert fake_garmin.calls == [
-        "token login",
         "password login",
         ("resume login", "mfa-state", "123456"),
-        ("dump tokens", garmin.TOKEN_DIR),
-        "token login",
+        ("token login", SESSION_TOKENS),
     ]
+
+
+def whenSaveSession_thenStoresTheClientsCurrentTokens(fake_garmin):
+    # Given
+    client = fake_garmin()
+
+    # When
+    garmin.save_session(client)
+
+    # Then
+    assert token_store.load_tokens() == SESSION_TOKENS
 
 
 class _FakeClient:

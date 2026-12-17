@@ -10,6 +10,10 @@ dependencies = [
     "pydantic==2.14.3",
     "pymongo==4.19.0",
     "python-dotenv==1.2.4",
+    "garminconnect==0.3.20",
+    "garmin-fit-sdk==21.221.0",
+    "cryptography==51.0.0",
+    "tzdata==2026.6",
 ]
 
 [tool.vercel]

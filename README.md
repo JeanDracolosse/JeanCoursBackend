@@ -1,6 +1,6 @@
 # Jean Cours · backend
 
-FastAPI web API serving running stats (distance, zones, hrTSS/CTL/ATL/TSB, HRV, load alerts) from MongoDB Atlas to the Jean Cours frontend. A separate sync, run locally, fills Atlas from Garmin Connect.
+FastAPI web API serving running stats (distance, zones, hrTSS/CTL/ATL/TSB, HRV, load alerts) from MongoDB Atlas to the Jean Cours frontend. A Garmin Connect sync fills Atlas: the API runs it before answering, at most once per slot (00:00, 09:00, 13:00, 18:00), and `scripts.sync_garmin` runs it locally.
 
 Swagger: `/docs` on the running API.
 
@@ -29,7 +29,9 @@ Local values go in `.env` (gitignored). On Vercel, set them in the project's env
 | Variable | Where | Meaning |
 |---|---|---|
 | `MONGO_USERNAME`, `MONGO_PASSWORD`, `MONGO_URL`, `MONGO_APP_NAME` | API, sync | Atlas connection |
-| `GARMIN_MAIL`, `GARMIN_PASSWORD` | sync | Garmin login, only when saved tokens are missing or rejected |
+| `GARMIN_TOKEN_KEY` | API, sync | Fernet key encrypting the Garmin tokens in Mongo. Same value locally and on Vercel. Generate: `.venv/Scripts/python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `GARMIN_MAIL`, `GARMIN_PASSWORD` | API, sync | Garmin login, only when saved tokens are missing or rejected |
+| `SYNC_TIMEZONE` | API | Optional, default `Europe/Paris`. Timezone of the sync slots (00:00, 09:00, 13:00, 18:00): a dashboard request syncs Garmin first if the last sync is before the latest slot |
 | `THRESHOLD_DATE`, `LTHR`, `RESTING_HR`, `MAX_HR`, `TRIMP_A`, `TRIMP_B` | `scripts.set_thresholds` | Heart-rate thresholds for hrTSS |
 
 ### Alert thresholds (API)

@@ -1,9 +1,10 @@
-"""Web API. Read-only stats; never imports Garmin code."""
+"""Web API. Dashboard stats; each route first syncs Garmin when a slot is due (see auto_sync)."""
 from datetime import date
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 
+from jean_cours.api.auto_sync import sync_before_request
 from jean_cours.api.schemas import SeasonDashboard, WeekDashboard
 from jean_cours.stats.dashboard import season_dashboard, week_dashboard
 
@@ -17,6 +18,7 @@ DASHBOARD = "Dashboard"
 
 
 @app.get("/dashboard/week", tags=[DASHBOARD], response_model=WeekDashboard,
+         dependencies=[Depends(sync_before_request)],
          summary="Week page: every metric with its alert level, ready to display",
          description="Running types only. Alerts read the whole history before the week. "
                      "Without a stored HR threshold, tss, tsb, ramp, drop and mono are null.")
@@ -29,6 +31,7 @@ def dashboard_week(
 
 
 @app.get("/dashboard/season", tags=[DASHBOARD], response_model=SeasonDashboard,
+         dependencies=[Depends(sync_before_request)],
          summary="Season page: every metric, one value per week, ready to display",
          description="Running types only. Both bounds are widened to whole ISO weeks. "
                      "Without a stored HR threshold, tss, tsb, ramp, drop and mono are null.")

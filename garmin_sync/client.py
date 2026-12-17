@@ -1,4 +1,4 @@
-"""Garmin Connect client: login, activity list, FIT files. Never imported by the web API."""
+"""Garmin Connect client: login, activity list, FIT files. The web API reaches it only through jean_cours.api.auto_sync."""
 import io
 import os
 import zipfile
@@ -11,9 +11,12 @@ from dotenv import load_dotenv
 from garmin_fit_sdk import Decoder, Stream
 from garminconnect import Garmin, GarminConnectAuthenticationError
 
+from garmin_sync.token_store import load_tokens, save_tokens
+
 load_dotenv()
 
-TOKEN_DIR = str(Path(__file__).resolve().parents[1] / "ressources" / "token")
+# Tokens from before they moved to Mongo. Read once, never written.
+LEGACY_TOKEN_DIR = str(Path(__file__).resolve().parents[1] / "ressources" / "token")
 
 
 class GarminLoginRequired(Exception):
@@ -21,10 +24,10 @@ class GarminLoginRequired(Exception):
 
 
 def login(interactive: bool) -> Garmin:
-    """Logs in to Garmin Connect.
+    """Logs in to Garmin Connect and stores the session's tokens, encrypted, in Mongo.
 
-    Uses the saved tokens. Falls back to email/password only if they are
-    missing or rejected.
+    Uses the tokens from Mongo, else the legacy token file. Falls back to email/password
+    only if there are none or they are rejected.
 
     Args:
         interactive: Whether to prompt for an MFA code on stdin.
@@ -34,12 +37,29 @@ def login(interactive: bool) -> Garmin:
 
     Raises:
         GarminLoginRequired: An MFA code is needed and interactive is False.
+        MissingTokenKey: GARMIN_TOKEN_KEY is not set.
     """
+    tokens = load_tokens() or __legacy_tokens()
     try:
-        return __login_with_tokens()
-    except (FileNotFoundError, GarminConnectAuthenticationError):
-        pass
+        if tokens is None:
+            raise GarminConnectAuthenticationError("No saved Garmin tokens")
+        garmin = __login_with_tokens(tokens)
+    except GarminConnectAuthenticationError:
+        garmin = __login_with_password(interactive)
+    save_session(garmin)
+    return garmin
 
+
+def save_session(garmin: Garmin) -> None:
+    """Stores the client's current tokens, which Garmin may have refreshed since login."""
+    save_tokens(garmin.client.dumps())
+
+
+def __legacy_tokens() -> str | None:
+    return LEGACY_TOKEN_DIR if (Path(LEGACY_TOKEN_DIR) / "garmin_tokens.json").exists() else None
+
+
+def __login_with_password(interactive: bool) -> Garmin:
     garmin = Garmin(email=os.getenv("GARMIN_MAIL"), password=os.getenv(
         "GARMIN_PASSWORD"), return_on_mfa=True)
     result1, result2 = garmin.login()
@@ -49,14 +69,14 @@ def login(interactive: bool) -> Garmin:
                 "Garmin needs an MFA code. Run in a terminal: .venv/Scripts/python.exe -m scripts.sync_garmin")
         mfa_code = input("MFA one-time code (via email or SMS): ")
         garmin.resume_login(result2, mfa_code)
-    garmin.client.dump(TOKEN_DIR)
     # The MFA login path skips loading the profile, so reload from the tokens.
-    return __login_with_tokens()
+    return __login_with_tokens(garmin.client.dumps())
 
 
-def __login_with_tokens() -> Garmin:
+def __login_with_tokens(tokens: str) -> Garmin:
+    """Logs in from inline token JSON or a token directory."""
     garmin = Garmin()
-    garmin.login(TOKEN_DIR)
+    garmin.login(tokens)
     return garmin
 
 

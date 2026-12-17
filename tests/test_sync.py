@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -10,6 +10,41 @@ from jean_cours import db
 def no_hrv(monkeypatch):
     """Garmin is never called: HRV is faked as missing unless a test says otherwise."""
     monkeypatch.setattr(activity, "fetch_hrv", lambda client, day: None)
+
+
+@pytest.fixture(autouse=True)
+def saved_sessions(monkeypatch):
+    """Records the clients whose tokens update_fit saves, instead of encrypting them."""
+    saved = []
+    monkeypatch.setattr(activity, "save_session", saved.append)
+    return saved
+
+
+def whenUpdateFit_thenSavesTheRefreshedTokensAtTheEnd(monkeypatch, saved_sessions):
+    # Given
+    monkeypatch.setattr(activity, "login", lambda interactive: "client")
+    monkeypatch.setattr(activity, "fetch_from_date", lambda client, start_date, until=None: [])
+
+    # When
+    activity.update_fit(since=date(2025, 3, 1), until=date(2025, 3, 1))
+
+    # Then
+    assert saved_sessions == ["client"]
+
+
+def whenUpdateFit_thenStoresTheLastSyncTime(monkeypatch):
+    # Given
+    monkeypatch.setattr(activity, "login", lambda interactive: "client")
+    monkeypatch.setattr(activity, "fetch_from_date", lambda client, start_date, until=None: [])
+    # Mongo keeps milliseconds only.
+    before = db.utc_now() - timedelta(milliseconds=1)
+
+    # When
+    activity.update_fit()
+
+    # Then
+    last_sync = db.configuration_collection.find_one()["lastSyncAt"]
+    assert before <= last_sync <= db.utc_now()
 
 
 def whenUpdateFit_thenStoresHrvOfEachDayWithData(monkeypatch):

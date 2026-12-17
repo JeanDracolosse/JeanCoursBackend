@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Python backend for running stats. A FastAPI web API, **exposed on the web**, serves the front's two pages (`/dashboard/week`, `/dashboard/season`: every metric computed, judged and formatted) from MongoDB Atlas (database `jeanCours`). A separate sync, run locally, fills Atlas from Garmin Connect. Despite the folder name (`Projets/Javascript`), this repo is Python only.
+Python backend for running stats. A FastAPI web API, **exposed on the web**, serves the front's two pages (`/dashboard/week`, `/dashboard/season`: every metric computed, judged and formatted) from MongoDB Atlas (database `jeanCours`). A Garmin Connect sync fills Atlas: the API runs it before answering, at most once per slot (00:00, 09:00, 13:00, 18:00 local time), and `scripts.sync_garmin` runs it locally. Despite the folder name (`Projets/Javascript`), this repo is Python only.
 
 ## Commands
 
@@ -33,27 +33,28 @@ No linter or formatter is configured.
 ## Layout
 
 ```
-jean_cours/          web API package (deployed). Never imports Garmin code.
+jean_cours/          web API package (deployed). Only api/auto_sync.py imports Garmin code.
   __main__.py        runs uvicorn
-  db.py              Mongo connection (on import), collections, upserts, last sync date
+  db.py              Mongo connection (on import), collections, upserts, last sync, sync claim, Garmin tokens
   api/app.py         FastAPI routes; api/schemas.py response models (Swagger)
+  api/auto_sync.py   sync slots: dashboard routes sync Garmin first when a slot is due
   stats/pipelines.py ActivityFilter and its $match, week_monday
   stats/weekly.py    daily training load (thresholds from Mongo)
   stats/training_load.py  pure hrTSS / CTL / ATL / TSB math
   stats/alerts.py    pure load alerts (formerly the front's alerts.ts, now deleted there; no shock weeks), thresholds from env
   stats/formatting.py  every display string (fr-FR); the front has no formatter
   stats/dashboard.py /dashboard/week and /dashboard/season: metrics, levels, lines, series
-garmin_sync/         Garmin client (client.py) and sync (sync.py). Local only.
+garmin_sync/         Garmin client (client.py), sync (sync.py), encrypted token store (token_store.py)
 scripts/             CLI entry points, run with python -m scripts.<name>
 docs/                garmin-activity-fields.md: activity fields with units
 ```
 
-- **Boundary:** `jean_cours/` must never import `garmin_sync`, `garminconnect` or `garmin_fit_sdk`. `tests/test_architecture.py` enforces it. Garmin credentials and tokens are only needed where the sync runs, not on the web server. There is no sync route.
-- **Requirements:** `requirements.txt` is what the web API needs at runtime and is all that Vercel installs, so keep Garmin and dev packages out of it. `requirements-sync.txt` adds the Garmin packages; `requirements-dev.txt` adds uvicorn and the test tools.
+- **Boundary:** in `jean_cours/`, only `api/auto_sync.py` may import Garmin code, and only `garmin_sync.sync`. `stats/`, `db.py` and `app.py` never import `garmin_sync`, `garminconnect` or `garmin_fit_sdk`. `tests/test_architecture.py` enforces it. There is no sync route: the dashboard routes sync through a FastAPI dependency.
+- **Requirements:** `requirements.txt` is what the web API needs at runtime, Garmin packages included, and is all that Vercel installs. Keep dev packages out of it; `requirements-dev.txt` adds uvicorn and the test tools.
 
 ## Deployment
 
-Vercel deploys from GitHub `main` (pushing deploys). `pyproject.toml` sets `[tool.vercel] entrypoint = "jean_cours.api.app:app"`. **When `pyproject.toml` exists, Vercel installs `[project].dependencies` and ignores `requirements.txt`** (a deploy without them crashed with `No module named 'fastapi'`). Keep both lists identical; `tests/test_requirements.py` checks it. Vercel offers Python 3.12 (default), 3.13 and 3.14, not 3.15, so `.python-version` pins 3.14. Dependency upgrades must also have wheels for that version (check with `pip install --dry-run --python-version 3.14 --only-binary=:all: --platform manylinux_2_17_x86_64 --implementation cp --target <tmp> -r requirements.txt`). Mongo credentials are Vercel environment variables, not `.env`.
+Vercel deploys from GitHub `main` (pushing deploys). `pyproject.toml` sets `[tool.vercel] entrypoint = "jean_cours.api.app:app"`. **When `pyproject.toml` exists, Vercel installs `[project].dependencies` and ignores `requirements.txt`** (a deploy without them crashed with `No module named 'fastapi'`). Keep both lists identical; `tests/test_requirements.py` checks it. Vercel offers Python 3.12 (default), 3.13 and 3.14, not 3.15, so `.python-version` pins 3.14. Dependency upgrades must also have wheels for that version (check with `pip install --dry-run --python-version 3.14 --only-binary=:all: --platform manylinux_2_17_x86_64 --implementation cp --target <tmp> -r requirements.txt`). Mongo credentials are Vercel environment variables, not `.env`. Vercel also needs `GARMIN_TOKEN_KEY` (the same key as `.env`), `GARMIN_MAIL`/`GARMIN_PASSWORD` (password fallback), optionally `SYNC_TIMEZONE` (default `Europe/Paris`), and a Mongo user with write access.
 
 ## Comments
 
@@ -69,17 +70,18 @@ Google-style docstrings (`Args:`, `Returns:`, `Raises:`). Comment only when the 
 
 ## Configuration
 
-`.env` (gitignored) must define `MONGO_USERNAME`, `MONGO_PASSWORD`, `MONGO_URL`, `MONGO_APP_NAME`; for the sync `GARMIN_MAIL`, `GARMIN_PASSWORD`; for `set_thresholds` `THRESHOLD_DATE`, `LTHR`, `RESTING_HR`, `MAX_HR`, `TRIMP_A`, `TRIMP_B`. Keep personal values (thresholds included) in `.env`, never in committed files.
+`.env` (gitignored) must define `MONGO_USERNAME`, `MONGO_PASSWORD`, `MONGO_URL`, `MONGO_APP_NAME`; for the sync `GARMIN_TOKEN_KEY`, `GARMIN_MAIL`, `GARMIN_PASSWORD`; for `set_thresholds` `THRESHOLD_DATE`, `LTHR`, `RESTING_HR`, `MAX_HR`, `TRIMP_A`, `TRIMP_B`. Keep personal values (thresholds included) in `.env`, never in committed files.
 
-Garmin tokens are cached in `ressources/token/garmin_tokens.json` (garminconnect 0.3 native format; sensitive; gitignored). The library refreshes them itself. Only when they are missing or rejected (`GarminConnectAuthenticationError`) does `garmin_sync.client.login` fall back to email/password. Network and rate-limit errors propagate and never trigger a password login. If Garmin then asks for an MFA code, only an interactive run (`scripts.sync_garmin`) prompts; a non-interactive call raises `GarminLoginRequired`.
+Garmin tokens (garminconnect 0.3 JSON; the refresh token gives lasting account access) are stored in Mongo `garminTokens`, encrypted with Fernet by `garmin_sync/token_store.py`. The key is `GARMIN_TOKEN_KEY`, never in Mongo or committed. A missing key raises `MissingTokenKey`; a key that doesn't match counts as no tokens. `login` saves the session's tokens after logging in, and `update_fit` saves them again at the end, because garminconnect may refresh them mid-sync. When Mongo has none, `login` reads the legacy `ressources/token/garmin_tokens.json` once (gitignored; never written again). Only when tokens are missing or rejected (`GarminConnectAuthenticationError`) does `garmin_sync.client.login` fall back to email/password. Network and rate-limit errors propagate and never trigger a password login. If Garmin then asks for an MFA code, only an interactive run (`scripts.sync_garmin`) prompts; a non-interactive call raises `GarminLoginRequired`.
 
 ## Architecture
 
-Layering: `api/app.py` (routes) → `stats/dashboard.py` → `stats/alerts.py`, `stats/formatting.py`, `stats/weekly.py` (training load) → `stats/pipelines.py` + `db.py` (collections). Sync path: `scripts/sync_garmin.py` → `garmin_sync/sync.py` → `garmin_sync/client.py` + `jean_cours/db.py`.
+Layering: `api/app.py` (routes) → `stats/dashboard.py` → `stats/alerts.py`, `stats/formatting.py`, `stats/weekly.py` (training load) → `stats/pipelines.py` + `db.py` (collections). Sync path: `scripts/sync_garmin.py` or `api/auto_sync.py` → `garmin_sync/sync.py` → `garmin_sync/client.py` (+ `token_store.py`) + `jean_cours/db.py`.
 
 - **Swagger:** generated by FastAPI at `/docs` (spec at `/openapi.json`). Every route declares `response_model`, `tags` and `summary`; response models live in `api/schemas.py`, with units in field descriptions. A new route or metric needs the same. FastAPI validates responses against these models, so a mismatch is a 500.
-- **Import-time side effects:** importing `jean_cours.db` creates the Mongo client, which resolves the cluster's DNS record but writes nothing. Never add writes at import: on Vercel every cold start imports it, and the web API may run with a read-only Mongo user. Unique indexes (`activities.activityId`, `thresholds.date`, `wellness.date`) are created by `db.ensure_indexes()`, called at the start of each Garmin sync.
-- **Sync (`update_fit`):** logs in once and passes that client to every Garmin call. It reads `configuration.lastDate` (defaults to today) unless `since` is given, fetches activities (garminconnect pages through them), upserts each Garmin summary, then downloads the original FIT file and merges `workoutFeel`/`workoutRpe` into the same document. Then it sets `lastDate` to today, unless `until` is given. Activities are stored as the raw Garmin JSON (camelCase fields like `distance`, `hrTimeInZone_1`, `startTimeLocal` converted to `datetime`).
+- **Import-time side effects:** importing `jean_cours.db` creates the Mongo client, which resolves the cluster's DNS record but writes nothing. Never add writes at import: on Vercel every cold start imports it. The web API writes only through the auto sync, so its Mongo user needs write access. Unique indexes (`activities.activityId`, `thresholds.date`, `wellness.date`) are created by `db.ensure_indexes()`, called at the start of each Garmin sync.
+- **Sync (`update_fit`):** logs in once and passes that client to every Garmin call. It reads `configuration.lastDate` (defaults to today) unless `since` is given, fetches activities (garminconnect pages through them), upserts each Garmin summary, then downloads the original FIT file and merges `workoutFeel`/`workoutRpe` into the same document. Then it sets `lastDate` to today and `lastSyncAt` to now (naive UTC), unless `until` is given. Activities are stored as the raw Garmin JSON (camelCase fields like `distance`, `hrTimeInZone_1`, `startTimeLocal` converted to `datetime`).
+- **Auto sync (`api/auto_sync.py`):** a FastAPI dependency of both dashboard routes runs `sync_if_due(now)` before the dashboard is computed. `latest_slot` gives the latest of `SYNC_HOURS` (0, 9, 13, 18) at or before now, in `SYNC_TIMEZONE`. `db.claim_sync` atomically sets `configuration.syncStartedAt` only if `lastSyncAt` is before the slot and no claim is younger than 5 min, so concurrent requests sync once. The winner runs `update_fit(interactive=False)`. Errors (Garmin down, `GarminLoginRequired`) are logged, never raised: the route answers with stored data. The claim then blocks retries for 5 min. Tests fake it: the autouse `garmin_syncs` fixture in `conftest.py` replaces `auto_sync.update_fit`.
 - **Activity filter:** `pipelines.ActivityFilter(start, end, types)` selects the activities (`activity_match` builds the `$match`). Bounds are widened to whole ISO weeks; a missing bound means no limit. `types` defaults to `RUNNING_TYPES` (1, 6). Raw activity fields, with units, are listed in `docs/garmin-activity-fields.md`.
 - **Dates:** when turning a week key into a date, use ISO (`date.fromisocalendar`, `%G-%V-%u`, `week_monday`), never `%Y`/`%W`.
 - **Training load:** `weekly.get_training_load_by_day(last_day, today)`, used by the dashboard: every day from the first run to `last_day`, cut at `today`.

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from jean_cours import db
 from jean_cours.api import app as main
+from jean_cours.api import auto_sync
 
 METRIC_IDS = ["hours", "dplus", "long", "streak", "distance", "tss", "tsb", "ramp", "drop", "vfc",
               "light", "mono", "rest", "zones", "pace", "hr", "rpe"]
@@ -43,6 +44,46 @@ def whenGetGarminRoute_thenIsNotExposed(client):
 
     # Then
     assert response.status_code == 404
+
+
+def whenGetDashboardWeekRoute_thenSyncsGarminBeforeComputing(client, monkeypatch):
+    # Given
+    def sync_one_run(**kwargs):
+        db.upsert_activity({"activityId": 9, "activityType": {"typeId": 1}, "startTimeLocal": datetime(2025, 3, 4, 8),
+                            "distance": 12000, "duration": 3600})
+
+    monkeypatch.setattr(auto_sync, "update_fit", sync_one_run)
+
+    # When
+    response = client.get("/dashboard/week", params={"monday": "2025-03-03"})
+
+    # Then
+    assert response.status_code == 200
+    assert _by_id(response.json())["distance"]["value"] == 12
+
+
+@pytest.mark.parametrize("path, params", [("/dashboard/week", {"monday": "2025-03-03"}),
+                                          ("/dashboard/season", {"from": "2025-03-03", "to": "2025-03-16"})])
+def whenGetDashboardRoute_thenSyncsOncePerSlot(client, garmin_syncs, path, params):
+    # Given
+    # When
+    client.get(path, params=params)
+    client.get(path, params=params)
+
+    # Then
+    assert len(garmin_syncs.calls) == 1
+
+
+def whenGetDashboardWeekRoute_thenAnswersWithStoredDataWhenSyncFails(client, two_weeks_of_runs, garmin_syncs):
+    # Given
+    garmin_syncs.error = RuntimeError("Garmin down")
+
+    # When
+    response = client.get("/dashboard/week", params={"monday": "2025-03-03"})
+
+    # Then
+    assert response.status_code == 200
+    assert len(garmin_syncs.calls) == 1
 
 
 def whenGetDashboardWeekRoute_thenReturnsEveryMetricInOrderReadyToDisplay(client, two_weeks_of_runs):
